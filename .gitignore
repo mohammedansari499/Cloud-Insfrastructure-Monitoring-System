@@ -21,8 +21,6 @@ secrets/
 *.token
 logs/
 *.log
-prometheus-data/
-grafana-data/
 *.db
 *.db-*
 .DS_Store
