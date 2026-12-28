@@ -1,17 +1,82 @@
 const express = require('express');
+const os = require('node:os');
+const fs = require('node:fs/promises');
+
 const app = express();
-const prometheus = process.env.PROMETHEUS_URL || 'http://prometheus:9090';
+let previousCpu;
+let cpuUsage = null;
+let cpuCores = null;
 
-// Ask Prometheus for one current value. A missing sample is different from zero.
-async function query(expression) {
-  const url = new URL('/api/v1/query', prometheus);
-  url.searchParams.set('query', expression);
-  const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
-  if (!response.ok) throw new Error(`Prometheus returned HTTP ${response.status}`);
+// CPU times are cumulative. Compare two samples to measure the last second.
+function sampleCpu() {
+  try {
+    const cores = os.cpus();
+    cpuCores = cores.length || null;
+    let idle = 0;
+    let total = 0;
+    for (const { times } of cores) {
+      idle += times.idle;
+      total += times.user + times.nice + times.sys + times.idle + times.irq;
+    }
 
-  const { data } = await response.json();
-  const value = Number(data.result[0]?.value[1]);
-  return Number.isFinite(value) ? value : null;
+    cpuUsage = null;
+    if (previousCpu && previousCpu.cores === cpuCores) {
+      const elapsed = total - previousCpu.total;
+      const idleTime = idle - previousCpu.idle;
+      if (elapsed > 0 && idleTime >= 0 && idleTime <= elapsed) {
+        cpuUsage = 100 * (elapsed - idleTime) / elapsed;
+      }
+    }
+    previousCpu = { idle, total, cores: cpuCores };
+  } catch (error) {
+    console.error('CPU sample unavailable:', error.message);
+    previousCpu = null;
+    cpuUsage = null;
+    cpuCores = null;
+  }
+}
+
+// Linux includes reclaimable cache in MemAvailable. Other systems report free RAM.
+async function readMemory() {
+  const total = os.totalmem();
+  let available = os.freemem();
+  if (os.platform() === 'linux') {
+    try {
+      const info = await fs.readFile('/proc/meminfo', 'utf8');
+      const match = info.match(/^MemAvailable:\s+(\d+)/m);
+      if (match) available = Number(match[1]) * 1024;
+    } catch {
+      // Some containers restrict /proc. Keep the os.freemem() reading.
+    }
+  }
+
+  if (total <= 0 || available < 0 || available > total) {
+    return { ram: null, totalRamBytes: null, usedRamBytes: null, availableRamBytes: null };
+  }
+  const used = total - available;
+  return {
+    ram: 100 * used / total,
+    totalRamBytes: total,
+    usedRamBytes: used,
+    availableRamBytes: available
+  };
+}
+
+// statfs reports blocks for the filesystem containing this application.
+async function readDisk() {
+  try {
+    const { bsize, blocks, bavail } = await fs.statfs(__dirname);
+    if (bsize > 0 && blocks > 0 && bavail >= 0 && bavail <= blocks) {
+      return {
+        disk: 100 * (blocks - bavail) / blocks,
+        totalDiskBytes: blocks * bsize,
+        availableDiskBytes: bavail * bsize
+      };
+    }
+  } catch (error) {
+    console.error('Disk statistics unavailable:', error.message);
+  }
+  return { disk: null, totalDiskBytes: null, availableDiskBytes: null };
 }
 
 app.get('/api/health', (req, res) => {
@@ -21,24 +86,23 @@ app.get('/api/health', (req, res) => {
 app.get('/api/metrics', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const [up, cpu, ram, disk, uptime] = await Promise.all([
-      query('up{job="node"}'),
-      query('clamp(100 - 100 * avg(rate(node_cpu_seconds_total{job="node",mode="idle"}[1m])), 0, 100)'),
-      query('100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})'),
-      query('100 * (1 - node_filesystem_avail_bytes{job="node",mountpoint="/"} / node_filesystem_size_bytes{job="node",mountpoint="/"})'),
-      query('time() - node_boot_time_seconds{job="node"}')
-    ]);
-
-    if (up !== 1) {
-      const error = up === 0 ? 'Prometheus cannot reach Node Exporter.' : 'Waiting for the first Prometheus sample.';
-      return res.status(503).json({ error });
-    }
-    // CPU needs two scrapes. Other readings can be displayed immediately.
-    res.json({ cpu, ram, disk, uptime });
+    const memory = await readMemory();
+    const disk = await readDisk();
+    res.json({
+      cpu: cpuUsage,
+      ...memory,
+      ...disk,
+      uptime: Math.floor(os.uptime()),
+      hostname: os.hostname(),
+      os: os.type() + ' ' + os.release(),
+      cpuCores
+    });
   } catch (error) {
-    console.error('Metrics request failed:', error.message);
-    res.status(503).json({ error: 'Prometheus is unavailable.' });
+    console.error('Cannot read system metrics:', error.message);
+    res.status(500).json({ error: 'System metrics are temporarily unavailable.' });
   }
 });
 
-app.listen(5000, '0.0.0.0', () => console.log('Monitoring API running on port 5000'));
+sampleCpu();
+setInterval(sampleCpu, 1000);
+app.listen(5000, '0.0.0.0', () => console.log('Cloud Monitor API listening on port 5000'));

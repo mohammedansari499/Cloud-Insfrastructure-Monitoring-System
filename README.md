@@ -1,78 +1,71 @@
-# Cloud Infrastructure Monitoring Platform
+# Cloud Monitor
 
-A small Docker and Kubernetes lab that displays real CPU, RAM, root disk usage and system uptime.
+**Cloud Infrastructure Monitoring Platform** is a two-service project for learning Docker and Kubernetes. The goal is to build two images, connect the services by name, and see how one backend can serve two frontend replicas.
 
-**How it works**
+## How it works
 
-Node Exporter reads the Linux host. Prometheus scrapes it every 15 seconds. Express queries Prometheus and returns JSON. Nginx serves the HTML, CSS and JavaScript dashboard and forwards `/api/` to Express. Grafana queries the same Prometheus server.
+- **Frontend** uses HTML, CSS and vanilla JavaScript. Nginx serves the dashboard on port 80 and forwards `/api/` requests to `http://backend:5000`.
+- **Backend** uses Node.js and Express on port 5000. The built-in `os` and `fs` modules read system information. Express is the only direct package dependency.
+- The browser refreshes every five seconds. **Refresh** requests a new reading immediately. Usage bars are green below 70%, yellow from 70% to below 90%, and red at 90% or above.
+
+## Files
 
 ```text
-backend/   server.js, package.json, package-lock.json, Dockerfile, .dockerignore
-frontend/  index.html, style.css, script.js, nginx.conf, Dockerfile, .dockerignore
-k8s/       frontend.yaml, backend.yaml, prometheus.yaml, grafana.yaml, node-exporter.yaml
-./         docker-compose.yml, prometheus.yml, .gitignore, README.md
+backend/
+  server.js  package.json  package-lock.json  Dockerfile  .dockerignore
+frontend/
+  index.html  style.css  script.js  nginx.conf  Dockerfile  .dockerignore
+k8s/
+  backend-deployment.yaml   backend-service.yaml
+  frontend-deployment.yaml  frontend-service.yaml
+docker-compose.yml
+.gitignore
+README.md
 ```
 
-## Run locally
+## API
 
-Start Docker Desktop with Linux containers or use Docker Engine with a recent Compose plugin. Run these commands from the project root in PowerShell or Bash.
+| Request | Response |
+| --- | --- |
+| `GET /api/health` | `{"ok":true}` when Express is reachable |
+| `GET /api/metrics` | CPU, memory, disk, uptime and server information |
+
+`cpu`, `ram` and `disk` are percentages. `uptime` is in seconds. Memory and disk sizes use bytes, and the dashboard displays GiB. An unavailable value is `null` in JSON and a dash on the dashboard.
+
+CPU usage compares idle and total CPU time one second apart. The first reading needs two samples. Memory uses available RAM on Linux when possible and free RAM otherwise. Disk usage measures the filesystem containing the backend and counts space unavailable to the process as used.
+
+**Container limits** affect what the API can see. The hostname may identify a container or pod. CPU, RAM, disk and uptime readings can reflect a Linux VM or its filesystem and may differ from the physical computer.
+
+## Future Docker commands
+
+These commands are for later use from the project root. Use Docker with Linux containers. Make sure ports 8080 and 5000 are available before starting this version.
 
 ```sh
 docker compose up --build -d
 docker compose ps
 ```
 
-Open the [dashboard](http://localhost:8080). Allow about 30–45 seconds for two scrapes. Refresh updates the display immediately. Automatic updates run every 10 seconds, so two readings can match.
+Open [Cloud Monitor](http://localhost:8080), [health](http://localhost:5000/api/health) or [metrics](http://localhost:5000/api/metrics). Compose binds both ports to the local computer. To stop this version later, use `docker compose down`.
 
-| Local URL | What to check |
-| --- | --- |
-| [Dashboard](http://localhost:8080) | Four readings and monitoring status |
-| [Health](http://localhost:5000/api/health) | Express is running |
-| [Metrics](http://localhost:5000/api/metrics) | `cpu`, `ram` and `disk` in percent, `uptime` in seconds |
-| [Prometheus](http://localhost:9090) · [Targets](http://localhost:9090/targets) | The `node` job should be UP |
-| [Grafana](http://localhost:3000) | Prometheus is preconfigured |
-| [Node Exporter](http://localhost:9100/metrics) | Raw metric samples |
-
-Docker Desktop reports its Linux VM's metrics. Its root disk can show very low usage even when your Windows drive is full. Node Exporter mounts the Linux root read-only. Published ports bind only to the local computer.
-
-**Grafana** uses its standard first-login procedure. Change the initial administrator password when prompted. You can also set `GF_SECURITY_ADMIN_PASSWORD` in your shell before first startup. Under **Dashboards → New → Import**, enter [Node Exporter Full ID 1860](https://grafana.com/grafana/dashboards/1860-node-exporter-full/), select **Load**, choose **Prometheus** and import. Optional disk I/O panels may be blank. Lab storage is temporary.
-
-If metrics are unavailable, check the targets page and logs. Stop the lab when finished.
+To build the two version 2.0 images separately for Linux AMD64 and publish them after testing, use the following commands. They leave the older tags unchanged.
 
 ```sh
-docker compose logs --tail 30
-docker compose down
+docker build --platform linux/amd64 -t mohammedansari01/cloud-monitor-backend:2.0 ./backend
+docker build --platform linux/amd64 -t mohammedansari01/cloud-monitor-frontend:2.0 ./frontend
+docker login
+docker push mohammedansari01/cloud-monitor-backend:2.0
+docker push mohammedansari01/cloud-monitor-frontend:2.0
 ```
 
-## Use the Docker Hub images
+## Future Kubernetes deployment
 
-Both [frontend](https://hub.docker.com/r/mohammedansari01/cloud-monitor-frontend) and [backend](https://hub.docker.com/r/mohammedansari01/cloud-monitor-backend) target Linux AMD64. Tags are `1.0` and `latest`. To run the published version without rebuilding, use the project configuration and these commands.
-
-```sh
-docker pull mohammedansari01/cloud-monitor-backend:1.0
-docker pull mohammedansari01/cloud-monitor-frontend:1.0
-docker compose up --no-build -d
-```
-
-To rebuild locally after editing, run `docker compose up --build -d`.
-
-## Future Kubernetes lab
-
-Use an existing single-node Linux cluster with access to both images. Check your context and use the default namespace. The manifests use one Deployment per app and a DaemonSet for Node Exporter. Prometheus, Node Exporter and the API stay internal.
+After the images are available to your cluster, confirm the intended context and use a namespace where these resource names are free.
 
 ```sh
 kubectl config current-context
 kubectl apply -f k8s/
-kubectl get pods,services
-kubectl logs deployment/backend
+kubectl get deployments,pods,services
+kubectl logs deployment/backend-deployment
 ```
 
-Keep NodePorts 30080 and 30030 closed to public traffic. For a remote node, allow SSH only from your own IP. From your laptop, replace the placeholders and keep the SSH session open.
-
-```sh
-ssh -L 8080:NODE_PRIVATE_IP:30080 -L 3000:NODE_PRIVATE_IP:30030 ubuntu@NODE_PUBLIC_IP
-```
-
-Stop Compose first to free the local ports. Use [the dashboard](http://localhost:8080) and [Grafana](http://localhost:3000) through the tunnel.
-
-To practice scaling, run `kubectl scale deployment frontend --replicas=2`. Delete one frontend pod with `kubectl delete pod POD_NAME` and watch its replacement using `kubectl get pods -w`. Remove the lab with `kubectl delete -f k8s/`.
+The `backend` ClusterIP Service routes internal requests to one API pod. The `frontend-service` NodePort routes traffic to two Nginx pods. On a trusted network, open `http://NODE_IP:30080` using the node's address. Keep the unauthenticated dashboard off the public internet.
