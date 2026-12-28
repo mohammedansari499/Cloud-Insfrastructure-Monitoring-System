@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: backend }
+  template:
+    metadata:
+      labels: { app: backend }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: backend
+          image: mohammedansari01/cloud-monitor-backend:1.0
+          ports:
+            - containerPort: 5000
+          env:
+            - name: PROMETHEUS_URL
+              value: http://prometheus:9090
+          readinessProbe:
+            httpGet: { path: /api/health, port: 5000 }
+---
+# ClusterIP makes this service reachable inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  type: ClusterIP
+  selector: { app: backend }
+  ports:
+    - port: 5000
+      targetPort: 5000

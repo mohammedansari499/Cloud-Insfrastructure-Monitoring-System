@@ -1,0 +1,95 @@
+name: cloud-monitor
+
+services:
+  frontend:
+    build: ./frontend
+    image: mohammedansari01/cloud-monitor-frontend:1.0
+    restart: on-failure
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+
+  backend:
+    build: ./backend
+    image: mohammedansari01/cloud-monitor-backend:1.0
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+    ports:
+      - "127.0.0.1:5000:5000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      node-exporter:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  grafana:
+    image: grafana/grafana:12.4.18
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD
+    configs:
+      - source: grafana-datasource
+        target: /etc/grafana/provisioning/datasources/prometheus.yaml
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    ports:
+      - "127.0.0.1:9100:9100"
+    uts: host
+    volumes:
+      - /:/host:ro
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      # Disk usage comes from the filesystem collector. Disk I/O needs udev.
+      - --no-collector.diskstats
+      # Docker Desktop uses overlay for the Linux VM's root filesystem.
+      - --collector.filesystem.mount-points-include=^/$
+      - --collector.filesystem.fs-types-include=^(ext[234]|xfs|btrfs|overlay|zfs|f2fs)$
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9100/metrics"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+# Compose registers every service name on this project-only network.
+networks:
+  default:
+    driver: bridge
+
+configs:
+  grafana-datasource:
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          type: prometheus
+          access: proxy
+          url: http://prometheus:9090
+          isDefault: true
