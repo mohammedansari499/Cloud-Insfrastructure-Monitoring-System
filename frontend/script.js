@@ -1,64 +1,88 @@
-const statusLabel = document.getElementById('status');
-const refreshButton = document.getElementById('refresh');
-const message = document.getElementById('message');
+const byId = id => document.getElementById(id);
+const refreshButton = byId('refresh');
+const message = byId('message');
+let lastUpdated;
 
-// Use the same host for Grafana, with the Compose or Kubernetes port.
-const grafana = new URL(window.location.origin);
-grafana.port = location.port === '30080' ? '30030' : '3000';
-document.getElementById('grafana').href = grafana.href;
+function showUsage(id, percent) {
+  const card = byId(id);
+  const bar = card.querySelector('progress');
+  const label = card.querySelector('strong');
 
-function showReadings(metrics) {
-  for (const key of ['cpu', 'ram', 'disk']) {
-    const card = document.getElementById(key);
-    const bar = card.querySelector('progress');
-    const value = metrics[key];
-    bar.hidden = !Number.isFinite(value);
-    if (bar.hidden) {
-      card.querySelector('strong').textContent = '—';
-    } else {
-      bar.value = value;
-      card.querySelector('strong').textContent = value > 0 && value < 0.1 ? '<0.1%' : value.toFixed(1) + '%';
-    }
+  // Never display a missing reading as 0%.
+  bar.hidden = !Number.isFinite(percent);
+  if (bar.hidden) {
+    label.textContent = '—';
+    return;
   }
+  label.textContent = percent > 0 && percent < 0.1 ? '<0.1%' : percent.toFixed(1) + '%';
+  bar.value = percent;
+  bar.className = percent >= 90 ? 'critical' : percent >= 70 ? 'warning' : 'normal';
+}
 
-  const seconds = Math.floor(metrics.uptime);
+function formatUptime(seconds) {
+  if (!Number.isFinite(seconds)) return '—';
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor(seconds / 3600) % 24;
   const minutes = Math.floor(seconds / 60) % 60;
-  document.getElementById('uptime').textContent = Number.isFinite(metrics.uptime)
-    ? `${days}d ${hours}h ${minutes}m ${seconds % 60}s` : '—';
+  return days ? `${days}d ${hours}h ${minutes}m` : `${hours}h ${minutes}m ${seconds % 60}s`;
+}
+
+function formatSize(bytes) {
+  return Number.isFinite(bytes) ? (bytes / 1024 ** 3).toFixed(1) + ' GiB' : '—';
+}
+
+function showMetrics(data) {
+  showUsage('cpu', data.cpu);
+  showUsage('ram', data.ram);
+  showUsage('disk', data.disk);
+  byId('uptime').textContent = formatUptime(data.uptime);
+  byId('hostname').textContent = data.hostname || '—';
+  byId('os').textContent = data.os || '—';
+  byId('cores').textContent = data.cpuCores ?? '—';
+  byId('memorySize').textContent = formatSize(data.totalRamBytes);
+  byId('diskSize').textContent = formatSize(data.totalDiskBytes);
+}
+
+function showConnection(connected, receivedMetrics) {
+  byId('status').textContent = receivedMetrics ? 'Live' : connected ? 'No data' : 'Offline';
+  byId('connection').textContent = connected ? 'Connected' : 'Disconnected';
+  byId('status').className = receivedMetrics ? 'live' : 'off';
+  byId('connection').className = connected ? 'live' : 'off';
+  byId('updated').textContent = lastUpdated ? 'Last updated ' + lastUpdated : 'Waiting for data';
 }
 
 async function refresh() {
   if (refreshButton.disabled) return;
   refreshButton.disabled = true;
-  let problem = 'Cannot reach the monitoring API.';
+  const options = { signal: AbortSignal.timeout(4000), cache: 'no-store' };
+  let connected = false;
+  let receivedMetrics = false;
   try {
-    const response = await fetch('/api/metrics', { signal: AbortSignal.timeout(7000) });
-    const metrics = await response.json();
-    if (!response.ok) {
-      problem = metrics.error || problem;
-      throw new Error(problem);
-    }
+    const health = await fetch('/api/health', options);
+    if (!health.ok || !(await health.json()).ok) throw new Error('API unavailable');
+    connected = true;
 
-    showReadings(metrics);
-    const complete = ['cpu', 'ram', 'disk', 'uptime'].every(key => Number.isFinite(metrics[key]));
-    statusLabel.textContent = complete ? 'Monitoring active' : 'Partial data';
-    statusLabel.className = complete ? 'live' : '';
-    message.hidden = complete;
-    message.textContent = 'Some readings are unavailable. CPU needs two samples, about 30 seconds.';
-    document.getElementById('updated').textContent = 'Last updated ' + new Date().toLocaleTimeString();
+    const response = await fetch('/api/metrics', options);
+    if (!response.ok) throw new Error('Metrics unavailable');
+    const metrics = await response.json();
+    showMetrics(metrics);
+    receivedMetrics = true;
+    lastUpdated = new Date().toLocaleTimeString();
+
+    message.hidden = Object.values(metrics).every(value => value !== null);
+    message.textContent = 'Some readings are unavailable. CPU needs two samples after startup.';
   } catch {
-    showReadings({});
-    statusLabel.textContent = 'Unavailable';
-    statusLabel.className = 'off';
-    message.textContent = problem + ' Retrying automatically.';
+    showMetrics({});
     message.hidden = false;
+    message.textContent = connected
+      ? 'Could not load metrics. Retrying in 5 seconds.'
+      : 'Cannot reach the API. Retrying in 5 seconds.';
   } finally {
+    showConnection(connected, receivedMetrics);
     refreshButton.disabled = false;
   }
 }
 
 refreshButton.addEventListener('click', refresh);
 refresh();
-setInterval(refresh, 10000);
+setInterval(refresh, 5000);

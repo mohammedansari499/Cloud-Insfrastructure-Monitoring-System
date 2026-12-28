@@ -16,7 +16,7 @@
           <path d="M10 30a8 8 0 0 1-1-16 11.3 11.3 0 0 1 22 2 7.2 7.2 0 0 1-1 14h-6"/>
           <path d="M8 23h6l3-8 5 14 3-6h6"/>
         </svg>
-        CloudMonitor
+        Cloud Monitor
       </div>
       <span id="status" role="status">Connecting</span>
     </div>
@@ -31,9 +31,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M3 14l2 4a8.5 8.5 0 0 0 15-3"/></svg>
             Refresh
           </button>
-          <a id="grafana" target="_blank" rel="noopener noreferrer">Open Grafana
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4h7v7M10 14L20 4M10 5H4v15h15v-6"/></svg>
-          </a>
+          <span>Auto-refresh every 5 seconds</span>
         </div>
       </div>
       <!-- Decorative cloud and server stack -->
@@ -63,7 +61,7 @@
 
     <div class="row summary">
       <h2>System metrics</h2>
-      <span id="updated">Waiting for samples…</span>
+      <span id="updated">Loading metrics…</span>
     </div>
     <p id="message" hidden role="alert"></p>
     <section class="cards" aria-label="Resource usage">
@@ -73,21 +71,32 @@
         <progress max="100" aria-label="CPU usage" hidden></progress>
       </article>
       <article id="ram">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h20v11H2zM6 10v3m4-3v3m4-3v3m4-3v3M6 17v2m4-2v2m4-2v2m4-2v2"/></svg>RAM usage</h3>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h20v11H2zM6 10v3m4-3v3m4-3v3m4-3v3M6 17v2m4-2v2m4-2v2m4-2v2"/></svg>Memory usage</h3>
         <strong>—</strong>
         <progress max="100" aria-label="RAM usage" hidden></progress>
       </article>
       <article id="disk">
         <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13l3-9h12l3 9v6H3zM3 13h18m-4 3h.1m-4 0h.1"/></svg>Disk usage</h3>
         <strong>—</strong>
-        <progress max="100" aria-label="Root disk usage" hidden></progress>
+        <progress max="100" aria-label="Disk usage" hidden></progress>
+      </article>
+      <article class="uptime">
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>System uptime</h3>
+        <strong id="uptime">—</strong>
+        <small>Since system boot</small>
       </article>
     </section>
-    <article class="row uptime">
-      <h3><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>System uptime</h3>
-      <strong id="uptime">—</strong>
-    </article>
-    <footer class="row"><span>Source · Prometheus</span><span>Auto-refresh every 10s</span></footer>
+    <section class="info">
+      <h2>Server information</h2>
+      <dl>
+        <div><dt>Hostname</dt><dd id="hostname">—</dd></div>
+        <div><dt>Operating system</dt><dd id="os">—</dd></div>
+        <div><dt>CPU cores</dt><dd id="cores">—</dd></div>
+        <div><dt>Total RAM</dt><dd id="memorySize">—</dd></div>
+        <div><dt>Total storage</dt><dd id="diskSize">—</dd></div>
+        <div><dt>API connection</dt><dd id="connection">Connecting…</dd></div>
+      </dl>
+    </section>
   </main>
 </body>
 </html>
